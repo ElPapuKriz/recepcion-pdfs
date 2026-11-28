@@ -1,18 +1,11 @@
 import { memo } from "react";
 import type { PdfPageCardProps } from "../types/pdf-page-card";
 
-const PdfPageCard = memo(function PdfPageCard({
-  page,
-  folderName,
-  outputFileName,
-  isDisabled,
-  rotation,
-  onPreview,
-  onToggle,
-  onRotate,
-}: PdfPageCardProps) {
+const PdfPageCard = memo(function PdfPageCard(props: PdfPageCardProps) {
+  const { page, isDisabled, rotation, onPreview, onRotate } = props;
+
   return (
-    <article className={`page-card ${page.selected ? "page-card--selected" : "page-card--disabled"}`}>
+    <article className={`page-card ${props.mode === "merge" ? "page-card--merge" : page.selected ? "page-card--selected" : "page-card--disabled"}`}>
       <div className="page-card__preview-wrap">
         <button
           type="button"
@@ -29,29 +22,37 @@ const PdfPageCard = memo(function PdfPageCard({
           <span className="page-card__view-hint">Ver PDF</span>
         </button>
 
-        <button
-          type="button"
-          className={`selection-indicator ${page.selected ? "selection-indicator--on" : "selection-indicator--off"}`}
-          onClick={() => onToggle(page.id)}
-          aria-pressed={page.selected}
-          aria-label={`${page.selected ? "Excluir" : "Incluir"} página ${page.pageNumber}`}
-          title={page.selected ? "Excluir del ZIP" : "Incluir en el ZIP"}
-        >
-          {page.selected ? "✓" : "×"}
-        </button>
+        {props.mode === "split" && (
+          <button
+            type="button"
+            className={`selection-indicator ${page.selected ? "selection-indicator--on" : "selection-indicator--off"}`}
+            onClick={() => props.onToggle(page.id)}
+            aria-pressed={page.selected}
+            aria-label={`${page.selected ? "Excluir" : "Incluir"} página ${page.pageNumber}`}
+            title={page.selected ? "Excluir del ZIP" : "Incluir en el ZIP"}
+          >
+            {page.selected ? "✓" : "×"}
+          </button>
+        )}
       </div>
 
       <div className="page-card__details">
         <p className="page-card__source" title={page.sourceName}>{page.sourceName}</p>
         <p className="page-card__number">Página {page.pageNumber}</p>
-        <p className="page-card__folder" title={folderName}>{folderName}</p>
-        <p className="page-card__folder-file" title={outputFileName}>{outputFileName}</p>
+        {props.mode === "split" && (
+          <>
+            <p className="page-card__folder" title={props.folderName}>{props.folderName}</p>
+            <p className="page-card__folder-file" title={props.outputFileName}>{props.outputFileName}</p>
+          </>
+        )}
       </div>
 
       <div className="page-card__footer">
-        <span className={`page-card__status ${page.selected ? "is-selected" : "is-disabled"}`}>
-          {page.selected ? "Incluida" : "Excluida"}
-        </span>
+        {props.mode === "split" && (
+          <span className={`page-card__status ${page.selected ? "is-selected" : "is-disabled"}`}>
+            {page.selected ? "Incluida" : "Excluida"}
+          </span>
+        )}
         <button
           type="button"
           className="rotate-button"

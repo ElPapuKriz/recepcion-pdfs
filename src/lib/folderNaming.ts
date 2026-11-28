@@ -15,22 +15,34 @@ export function getNextSequence(periodCode: string, pages: PdfPageItem[]): numbe
 }
 
 export function createDocumentFolderName(page: PdfPageItem, source: SourcePdf): string {
-  const year = page.periodCode.slice(0, 2);
-  const sequence = String(Number(page.sequenceNumber));
-  const osCode = source.osCode.trim().toUpperCase();
-  return `IE-${page.periodCode}-${sequence} OS-${year}-${osCode}`;
+  return createOutputFolderName(page.periodCode, page.sequenceNumber, source.osCode);
 }
 
 export function createIndividualPdfName(page: PdfPageItem): string {
-  const year = page.periodCode.slice(0, 2);
-  const sequence = String(Number(page.sequenceNumber));
+  return createOutputPdfName(page.periodCode, page.sequenceNumber);
+}
+
+export function createOutputFolderName(periodCode: string, sequenceNumber: string, osCode: string): string {
+  const year = periodCode.slice(0, 2);
+  const sequence = String(Number(sequenceNumber));
+  return `IE-${periodCode}-${sequence} OS-${year}-${osCode.trim().toUpperCase()}`;
+}
+
+export function createOutputPdfName(periodCode: string, sequenceNumber: string): string {
+  const year = periodCode.slice(0, 2);
+  const sequence = String(Number(sequenceNumber));
   return `CC_IE-${year}-${sequence}.pdf`;
 }
 
+export function validateOsCodeValue(osCode: string): string | null {
+  const normalizedCode = osCode.trim();
+  return normalizedCode && !/^[A-Z0-9]+(?:-[A-Z0-9]+)*$/i.test(normalizedCode)
+    ? "El código OS debe contener solo letras, números o guiones."
+    : null;
+}
+
 export function validateOsCode(source: SourcePdf): string | null {
-  if (source.osCode.trim() && !/^[A-Z0-9]+(?:-[A-Z0-9]+)*$/i.test(source.osCode.trim())) {
-    return `El código OS de ${source.name} debe contener solo letras, números o guiones.`;
-  }
-  return null;
+  const error = validateOsCodeValue(source.osCode);
+  return error ? `${error} (${source.name})` : null;
 }
 

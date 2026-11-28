@@ -1,5 +1,7 @@
-import { degrees, PDFDocument } from "pdf-lib";
+import { PDFDocument } from "pdf-lib";
 import { createDocumentFolderName, createIndividualPdfName, validateOsCode } from "./folderNaming";
+import { applyPdfRotation } from "./pdfRotation";
+import { createZipArchive, generateZipBlob } from "./zipArchive";
 import type { PdfPageItem, SourcePdf } from "../types/pdf";
 
 export async function buildPdfZip(
@@ -14,8 +16,6 @@ export async function buildPdfZip(
 
   const sourceById = new Map(sources.map((source) => [source.id, source]));
   const loadedDocuments = new Map<string, PDFDocument>();
-  const { default: JSZip } = await import("jszip");
-  const zip = new JSZip();
   const folderByPage = new Map<string, string>();
   const usedFolders = new Set<string>();
   const usedIeNumbers = new Map<string, Set<string>>();
@@ -54,6 +54,8 @@ export async function buildPdfZip(
     folderByPage.set(page.id, folderName);
   }
 
+  const zip = await createZipArchive();
+
   try {
     for (const [index, page] of selectedPages.entries()) {
       const source = sourceById.get(page.sourceId)!;
@@ -68,8 +70,7 @@ export async function buildPdfZip(
       const outputDocument = await PDFDocument.create();
       const [copiedPage] = await outputDocument.copyPages(originalDocument, [page.pageNumber - 1]);
       outputDocument.addPage(copiedPage);
-      const originalRotation = copiedPage.getRotation().angle;
-      copiedPage.setRotation(degrees((originalRotation + source.rotation + page.rotation) % 360));
+      applyPdfRotation(copiedPage, source.rotation, page.rotation);
 
       const outputBytes = await outputDocument.save();
       const folderName = folderByPage.get(page.id)!;
@@ -79,16 +80,7 @@ export async function buildPdfZip(
       onProgress(Math.round(((index + 1) / selectedPages.length) * 85));
     }
 
-    const zipBlob = await zip.generateAsync(
-      {
-        type: "blob",
-        compression: "DEFLATE",
-        compressionOptions: { level: 6 },
-      },
-      (metadata) => onProgress(85 + Math.round(metadata.percent * 0.15)),
-    );
-
-    return zipBlob;
+    return generateZipBlob(zip, 85, onProgress);
   } finally {
     loadedDocuments.clear();
   }

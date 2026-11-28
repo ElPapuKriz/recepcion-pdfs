@@ -1,15 +1,24 @@
 import { lazy, Suspense, useCallback, useMemo, useState } from "react";
 import Dropzone from "../components/Dropzone";
+import MergeFileList from "../components/MergeFileList";
+import ModeChangeConfirmModal from "../components/ModeChangeConfirmModal";
+import PdfExportPanel from "../components/PdfExportPanel";
 import PdfPageCard from "../components/PdfPageCard";
-import { createDocumentFolderName, createIndividualPdfName, getCurrentPeriodCode, getNextSequence, validateOsCode } from "../lib/folderNaming";
+import WorkspaceActions from "../components/WorkspaceActions";
+import { createDocumentFolderName, createIndividualPdfName, createOutputFolderName, createOutputPdfName, getCurrentPeriodCode, getNextSequence, validateOsCode, validateOsCodeValue } from "../lib/folderNaming";
+import type { OperationMode } from "../types/operation-mode";
 import type { PdfPageItem, SourcePdf } from "../types/pdf";
+import type { PDFDocumentProxy } from "pdfjs-dist";
 
 const THUMBNAIL_UPDATE_BATCH_SIZE = 8;
 const PdfViewerModal = lazy(() => import("../components/PdfViewerModal"));
 
 export default function HomePage() {
+  const [operationMode, setOperationMode] = useState<OperationMode>("split");
+  const [pendingMode, setPendingMode] = useState<OperationMode | null>(null);
   const [sources, setSources] = useState<SourcePdf[]>([]);
   const [pages, setPages] = useState<PdfPageItem[]>([]);
+  const [mergeOsCode, setMergeOsCode] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [loadingMessage, setLoadingMessage] = useState("");
   const [isExporting, setIsExporting] = useState(false);
@@ -39,6 +48,10 @@ export default function HomePage() {
 
     return { pagesBySource: groupedPages, selectedCount };
   }, [pages]);
+  const totalSourcePageCount = useMemo(
+    () => sources.reduce((total, source) => total + source.pageCount, 0),
+    [sources],
+  );
   const allSelected = pages.length > 0 && selectedCount === pages.length;
   const previewPage = pages.find((page) => page.id === previewPageId) ?? null;
   const previewSource = previewPage
@@ -69,13 +82,13 @@ export default function HomePage() {
     let nextSequence = getNextSequence(periodCode, pages);
 
     try {
-      const [{ countPdfPages }, { createPagePlaceholder, openPdfPreview, renderPageThumbnail }] = await Promise.all([
+      const [{ countPdfPages }, previewTools] = await Promise.all([
         import("../lib/pdfDocument"),
         import("../lib/pdfPreview"),
       ]);
 
       for (const [fileIndex, file] of pdfFiles.entries()) {
-        let previewDocument: Awaited<ReturnType<typeof openPdfPreview>> | null = null;
+        let previewDocument: PDFDocumentProxy | null = null;
         let source: SourcePdf | null = null;
 
         try {
@@ -98,67 +111,69 @@ export default function HomePage() {
             osCode: "",
           };
 
-          const initialPages: PdfPageItem[] = Array.from({ length: pageCount }, (_, index) => ({
-            id: crypto.randomUUID(),
-            sourceId: source!.id,
-            sourceName: file.name,
-            pageNumber: index + 1,
-            selected: true,
-            rotation: 0,
-            thumbnailUrl: createPagePlaceholder(index + 1),
-            periodCode,
-            sequenceNumber: String(nextSequence++),
-          }));
-
-          // Show the document and all of its pages before opening the thumbnail renderer.
           setSources((current) => [...current, source!]);
-          setPages((current) => [...current, ...initialPages]);
           processedFiles += 1;
 
-          setLoadingMessage(`Generando vistas previas · ${file.name}`);
-          try {
-            previewDocument = await openPdfPreview(bytes);
-          } catch (previewError) {
-            const reason = previewError instanceof Error
-              ? previewError.message
-              : "No se pudo iniciar PDF.js.";
-            errors.push(`${file.name}: se cargaron sus páginas; se usará el visor del navegador (${reason}).`);
-          }
+          if (previewTools) {
+            const initialPages: PdfPageItem[] = Array.from({ length: pageCount }, (_, index) => ({
+              id: crypto.randomUUID(),
+              sourceId: source!.id,
+              sourceName: file.name,
+              pageNumber: index + 1,
+              selected: true,
+              rotation: 0,
+              thumbnailUrl: previewTools.createPagePlaceholder(index + 1),
+              periodCode,
+              sequenceNumber: String(nextSequence++),
+            }));
+            setPages((current) => [...current, ...initialPages]);
 
-          if (previewDocument) {
-            const pendingThumbnails = new Map<string, string>();
-
-            function flushThumbnailUpdates() {
-              if (pendingThumbnails.size === 0) return;
-
-              const thumbnails = new Map(pendingThumbnails);
-              pendingThumbnails.clear();
-              setPages((current) => current.map((item) => {
-                const thumbnailUrl = thumbnails.get(item.id);
-                return thumbnailUrl ? { ...item, thumbnailUrl } : item;
-              }));
+            // Show all pages before starting the optional thumbnail renderer.
+            setLoadingMessage(`Generando vistas previas · ${file.name}`);
+            try {
+              previewDocument = await previewTools.openPdfPreview(bytes);
+            } catch (previewError) {
+              const reason = previewError instanceof Error
+                ? previewError.message
+                : "No se pudo iniciar PDF.js.";
+              errors.push(`${file.name}: se cargaron sus páginas; se usará el visor del navegador (${reason}).`);
             }
 
-            for (const page of initialPages) {
-              setLoadingMessage(
-                `PDF ${fileIndex + 1}/${pdfFiles.length} · ${file.name} · Página ${page.pageNumber}/${pageCount}`,
-              );
+            if (previewDocument) {
+              const pendingThumbnails = new Map<string, string>();
 
-              try {
-                const thumbnailUrl = await renderPageThumbnail(previewDocument, page.pageNumber);
-                pendingThumbnails.set(page.id, thumbnailUrl);
-                if (pendingThumbnails.size >= THUMBNAIL_UPDATE_BATCH_SIZE) {
-                  flushThumbnailUpdates();
-                }
-              } catch (pageError) {
-                const reason = pageError instanceof Error
-                  ? pageError.message
-                  : "No se pudo generar la miniatura.";
-                errors.push(`${file.name}, página ${page.pageNumber}: ${reason}`);
+              function flushThumbnailUpdates() {
+                if (pendingThumbnails.size === 0) return;
+
+                const thumbnails = new Map(pendingThumbnails);
+                pendingThumbnails.clear();
+                setPages((current) => current.map((item) => {
+                  const thumbnailUrl = thumbnails.get(item.id);
+                  return thumbnailUrl ? { ...item, thumbnailUrl } : item;
+                }));
               }
-            }
 
-            flushThumbnailUpdates();
+              for (const page of initialPages) {
+                setLoadingMessage(
+                  `PDF ${fileIndex + 1}/${pdfFiles.length} · ${file.name} · Página ${page.pageNumber}/${pageCount}`,
+                );
+
+                try {
+                  const thumbnailUrl = await previewTools.renderPageThumbnail(previewDocument, page.pageNumber);
+                  pendingThumbnails.set(page.id, thumbnailUrl);
+                  if (pendingThumbnails.size >= THUMBNAIL_UPDATE_BATCH_SIZE) {
+                    flushThumbnailUpdates();
+                  }
+                } catch (pageError) {
+                  const reason = pageError instanceof Error
+                    ? pageError.message
+                    : "No se pudo generar la miniatura.";
+                  errors.push(`${file.name}, página ${page.pageNumber}: ${reason}`);
+                }
+              }
+
+              flushThumbnailUpdates();
+            }
           }
         } catch (error) {
           const reason = error instanceof Error
@@ -237,6 +252,18 @@ export default function HomePage() {
     })));
   }
 
+  function moveSource(sourceId: string, direction: -1 | 1) {
+    setSources((current) => {
+      const currentIndex = current.findIndex((source) => source.id === sourceId);
+      const targetIndex = currentIndex + direction;
+      if (currentIndex < 0 || targetIndex < 0 || targetIndex >= current.length) return current;
+
+      const reordered = [...current];
+      [reordered[currentIndex], reordered[targetIndex]] = [reordered[targetIndex]!, reordered[currentIndex]!];
+      return reordered;
+    });
+  }
+
   function startEditingOs(source: SourcePdf) {
     setEditingOsSourceId(source.id);
     setOsDraft(source.osCode);
@@ -256,19 +283,37 @@ export default function HomePage() {
   }
 
   async function downloadZip() {
-    if (selectedCount === 0 || isExporting) return;
+    const hasExportableFiles = operationMode === "merge" ? sources.length > 0 : selectedCount > 0;
+    if (!hasExportableFiles || isExporting) return;
+
+    if (operationMode === "merge") {
+      const osError = validateOsCodeValue(mergeOsCode);
+      if (osError) {
+        setNotice(osError);
+        return;
+      }
+    }
 
     setIsExporting(true);
     setExportProgress(0);
     setNotice("");
 
     try {
-      const { buildPdfZip } = await import("../lib/pdfExport");
-      const zipBlob = await buildPdfZip(sources, pages, setExportProgress);
+      let zipBlob: Blob;
+      if (operationMode === "merge") {
+        const { buildMergedPdfZip } = await import("../lib/pdfMergeExport");
+        zipBlob = await buildMergedPdfZip(sources, pages, mergeOsCode, getCurrentPeriodCode(), setExportProgress);
+      } else {
+        const { buildPdfZip } = await import("../lib/pdfExport");
+        zipBlob = await buildPdfZip(sources, pages, setExportProgress);
+      }
+
       const downloadUrl = URL.createObjectURL(zipBlob);
       const anchor = window.document.createElement("a");
       anchor.href = downloadUrl;
-      anchor.download = "ElKrizKut_PDF_separados.zip";
+      anchor.download = operationMode === "merge"
+        ? "ElKrizKut_PDF_unido.zip"
+        : "ElKrizKut_PDF_separados.zip";
       window.document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
@@ -288,19 +333,67 @@ export default function HomePage() {
     setPreviewPageId(null);
     setEditingOsSourceId(null);
     setOsDraft("");
+    setMergeOsCode("");
     setNotice("");
   }
 
+  function requestModeChange(nextMode: OperationMode) {
+    if (nextMode === operationMode || isLoading || isExporting) return;
+
+    if (sources.length > 0 || pages.length > 0) {
+      setPendingMode(nextMode);
+      return;
+    }
+
+    setOperationMode(nextMode);
+    setNotice("");
+  }
+
+  function confirmModeChange() {
+    if (pendingMode) {
+      clearWorkspace();
+      setOperationMode(pendingMode);
+    }
+    setPendingMode(null);
+  }
+
   return (
-    <main className="app-shell">
+    <main className={`app-shell app-shell--${operationMode}`}>
       <header className="app-header">
         <span className="brand-mark" aria-hidden="true">EK</span>
-        <h1>ElKrizKut</h1>
-        <p>Separa, gira y descarga tus PDF.</p>
+        <div className="app-header-copy">
+          <h1>ElKrizKut</h1>
+          <p>{operationMode === "merge" ? "Combina documentos en un solo PDF." : "Separa, gira y descarga tus PDF."}</p>
+        </div>
+        <div className="mode-switch" role="group" aria-label="Modo de trabajo">
+          <button
+            type="button"
+            className={`mode-switch__button ${operationMode === "split" ? "is-active" : ""}`}
+            onClick={() => requestModeChange("split")}
+            disabled={isLoading || isExporting}
+            aria-pressed={operationMode === "split"}
+          >
+            Separar
+          </button>
+          <button
+            type="button"
+            className={`mode-switch__button ${operationMode === "merge" ? "is-active" : ""}`}
+            onClick={() => requestModeChange("merge")}
+            disabled={isLoading || isExporting}
+            aria-pressed={operationMode === "merge"}
+          >
+            Unir
+          </button>
+        </div>
       </header>
 
-      <section className="upload-panel" aria-label="Cargar documentos PDF">
-        <Dropzone disabled={isLoading || isExporting} onFiles={handleFiles} />
+      <section className="upload-panel" aria-label={operationMode === "merge" ? "Cargar PDF para unir" : "Cargar documentos PDF"}>
+        <p className={`mode-description mode-description--${operationMode}`}>
+          {operationMode === "merge"
+            ? "Los documentos se unirán en el orden de la lista. Puedes reordenarlos antes de descargar."
+            : "Cada página seleccionada se descargará como un PDF individual dentro de su carpeta."}
+        </p>
+        <Dropzone mode={operationMode} disabled={isLoading || isExporting} onFiles={handleFiles} />
         {isLoading && (
           <div className="status-message" role="status">
             <span className="loading-spinner" />
@@ -315,29 +408,19 @@ export default function HomePage() {
         )}
       </section>
 
-      {sources.length > 0 && (
+      {operationMode === "split" && sources.length > 0 && (
         <section className="workspace" aria-label="Páginas cargadas">
           <div className="workspace-summary">
             <p>
               {sources.length} PDF cargados · {pages.length} PDF individuales · {selectedCount} seleccionados
             </p>
-            <div className="workspace-actions">
-              <button type="button" className="text-button" onClick={toggleAllPages} disabled={isLoading || isExporting}>
-                {allSelected ? "Quitar selección" : "Seleccionar todas"}
-              </button>
-              <button type="button" className="text-button" onClick={rotateAllDocuments} disabled={isLoading || isExporting}>
-                ↻ Girar todos 90°
-              </button>
-              <button
-                type="button"
-                className="text-button text-button--muted"
-                onClick={clearWorkspace}
-                disabled={isLoading || isExporting}
-                title="Limpia este lote; el siguiente comenzará la secuencia IE desde 1."
-              >
-                Limpiar
-              </button>
-            </div>
+            <WorkspaceActions
+              disabled={isLoading || isExporting}
+              allSelected={allSelected}
+              onToggleAll={toggleAllPages}
+              onRotateAll={rotateAllDocuments}
+              onClear={clearWorkspace}
+            />
           </div>
 
           <div className="document-list">
@@ -402,6 +485,7 @@ export default function HomePage() {
                   <div className="pages-grid">
                     {documentPages.map((page) => (
                       <PdfPageCard
+                        mode="split"
                         key={page.id}
                         page={page}
                         rotation={(source.rotation + page.rotation) % 360}
@@ -419,18 +503,95 @@ export default function HomePage() {
             })}
           </div>
 
-          <div className="export-panel">
-            <p>{selectedCount === 0 ? "Selecciona al menos una página" : `${selectedCount} páginas listas para descargar`}</p>
-            <button
-              type="button"
-              className="button button--primary"
-              onClick={() => void downloadZip()}
-              disabled={selectedCount === 0 || isExporting || isLoading}
-            >
-              {isExporting ? `Creando ZIP · ${exportProgress}%` : "Descargar ZIP"}
-            </button>
-            {isExporting && <div className="export-progress" style={{ width: `${exportProgress}%` }} />}
+          <PdfExportPanel
+            message={selectedCount === 0 ? "Selecciona al menos una página" : `${selectedCount} páginas listas para descargar`}
+            actionLabel="Descargar ZIP"
+            processingLabel="Creando ZIP"
+            isProcessing={isExporting}
+            progress={exportProgress}
+            disabled={selectedCount === 0 || isLoading}
+            onAction={() => void downloadZip()}
+          />
+        </section>
+      )}
+
+      {operationMode === "merge" && sources.length > 0 && (
+        <section className="workspace merge-workspace" aria-label="PDF preparados para unir">
+          <div className="workspace-summary">
+            <p>
+              {sources.length} PDF · {totalSourcePageCount} páginas · se unirán en un archivo
+            </p>
+            <WorkspaceActions
+              disabled={isLoading || isExporting}
+              onRotateAll={rotateAllDocuments}
+              onClear={clearWorkspace}
+            />
           </div>
+
+          <label className="merge-os-field">
+            <span>OS único para el PDF unido (opcional)</span>
+            <input
+              type="text"
+              value={mergeOsCode}
+              maxLength={32}
+              placeholder="Ej. 11011D"
+              onChange={(event) => setMergeOsCode(event.currentTarget.value.toUpperCase())}
+              disabled={isLoading || isExporting}
+            />
+            <small>Se usará en la carpeta de salida. Si lo dejas vacío, la carpeta terminará en “OS-{getCurrentPeriodCode().slice(0, 2)}-”.</small>
+          </label>
+
+          <div className="merge-output-preview">
+            <span>Salida</span>
+            <strong>{createOutputFolderName(getCurrentPeriodCode(), "1", mergeOsCode)}</strong>
+            <span>/</span>
+            <strong>{createOutputPdfName(getCurrentPeriodCode(), "1")}</strong>
+          </div>
+
+          <MergeFileList
+            sources={sources}
+            disabled={isLoading || isExporting}
+            onRotate={rotateDocument}
+            onMove={moveSource}
+          />
+
+          <div className="merge-page-galleries">
+            {sources.map((source) => {
+              const documentPages = pagesBySource.get(source.id)?.pages ?? [];
+
+              return (
+                <section className="merge-page-gallery" key={source.id} aria-label={`Miniaturas de ${source.name}`}>
+                  <header className="merge-page-gallery__header">
+                    <h3 title={source.name}>{source.name}</h3>
+                    <span>{documentPages.length} páginas</span>
+                  </header>
+                  <div className="pages-grid merge-pages-grid">
+                    {documentPages.map((page) => (
+                      <PdfPageCard
+                        mode="merge"
+                        key={page.id}
+                        page={page}
+                        rotation={(source.rotation + page.rotation) % 360}
+                        isDisabled={isLoading || isExporting}
+                        onPreview={openPreview}
+                        onRotate={rotatePage}
+                      />
+                    ))}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+
+          <PdfExportPanel
+            message={`Se generará un PDF con ${totalSourcePageCount} páginas.`}
+            actionLabel="Unir y descargar ZIP"
+            processingLabel="Uniendo PDF"
+            isProcessing={isExporting}
+            progress={exportProgress}
+            disabled={sources.length === 0 || isLoading}
+            onAction={() => void downloadZip()}
+          />
         </section>
       )}
 
@@ -453,6 +614,14 @@ export default function HomePage() {
             onClose={() => setPreviewPageId(null)}
           />
         </Suspense>
+      )}
+
+      {pendingMode && (
+        <ModeChangeConfirmModal
+          nextMode={pendingMode}
+          onCancel={() => setPendingMode(null)}
+          onConfirm={confirmModeChange}
+        />
       )}
     </main>
   );

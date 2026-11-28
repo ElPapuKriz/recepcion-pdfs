@@ -18,6 +18,15 @@ Abre la dirección local que muestre Vite.
 
 ## Uso
 
+### Modo Unir
+
+1. Selecciona **Unir** en el selector de modo superior.
+2. Carga varios PDF. Se combinarán en el orden de la lista; puedes cambiarlo con las flechas y girar cada documento.
+3. Escribe un OS común opcional para el archivo combinado.
+4. Pulsa **Unir y descargar ZIP**. El ZIP contiene un PDF dentro de su carpeta IE/OS.
+
+El archivo combinado sigue el formato `CC_IE-YY-1.pdf`, dentro de `IE-YYMM-1 OS-YY-CODE`. Si cambias de modo con documentos cargados, la aplicación pide confirmación y limpia el lote actual.
+
 ### Carpetas de salida
 
 Cada página seleccionada se convierte en un PDF independiente dentro de su propia carpeta. El número IE se genera automáticamente y se reinicia por mes. El código OS se configura de forma opcional con un botón independiente para cada PDF cargado; ese mismo OS se aplica a todas sus páginas. Si se deja vacío, la carpeta conserva el formato `IE-YYMM-N OS-YY-`. El archivo dentro de cada carpeta se llama `CC_IE-YY-N.pdf` y reutiliza el mismo correlativo IE.

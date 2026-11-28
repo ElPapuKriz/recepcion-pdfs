@@ -19,7 +19,7 @@ function getDroppedFiles(dataTransfer: DataTransfer): File[] {
   });
 }
 
-export default function Dropzone({ disabled, onFiles }: DropzoneProps) {
+export default function Dropzone({ disabled, mode, onFiles }: DropzoneProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
 
@@ -55,7 +55,7 @@ export default function Dropzone({ disabled, onFiles }: DropzoneProps) {
         if (event.currentTarget === event.target) setIsDragging(false);
       }}
       onDrop={handleDrop}
-      aria-label="Zona para arrastrar varios archivos PDF"
+      aria-label={mode === "merge" ? "Zona para agregar PDF y unirlos" : "Zona para arrastrar varios archivos PDF"}
     >
       <input
         ref={inputRef}
@@ -81,9 +81,13 @@ export default function Dropzone({ disabled, onFiles }: DropzoneProps) {
 
       <div className="dropzone-copy">
         <p className="dropzone-title">
-          {isDragging ? "Suelta tus PDF aquí" : "Arrastra varios PDF aquí"}
+          {isDragging
+            ? "Suelta tus PDF aquí"
+            : mode === "merge" ? "Arrastra los PDF en el orden que quieres unir" : "Arrastra varios PDF aquí"}
         </p>
-        <p className="dropzone-subtitle">También puedes seleccionar varios a la vez</p>
+        <p className="dropzone-subtitle">
+          {mode === "merge" ? "Puedes cambiar el orden antes de unirlos" : "También puedes seleccionar varios a la vez"}
+        </p>
       </div>
 
       <button
@@ -92,7 +96,7 @@ export default function Dropzone({ disabled, onFiles }: DropzoneProps) {
         disabled={disabled}
         onClick={() => inputRef.current?.click()}
       >
-        Seleccionar archivos
+        {mode === "merge" ? "Seleccionar PDF para unir" : "Seleccionar archivos"}
       </button>
     </div>
   );
