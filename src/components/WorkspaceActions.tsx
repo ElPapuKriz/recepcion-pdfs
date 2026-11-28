@@ -14,9 +14,11 @@ export default function WorkspaceActions({
           {allSelected ? "Quitar selección" : "Seleccionar todas"}
         </button>
       )}
-      <button type="button" className="text-button" onClick={onRotateAll} disabled={disabled}>
-        ↻ Girar todos 90°
-      </button>
+      {onRotateAll && (
+        <button type="button" className="text-button" onClick={onRotateAll} disabled={disabled}>
+          ↻ Girar todos 90°
+        </button>
+      )}
       <button
         type="button"
         className="text-button text-button--muted"

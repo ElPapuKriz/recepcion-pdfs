@@ -523,7 +523,6 @@ export default function HomePage() {
             </p>
             <WorkspaceActions
               disabled={isLoading || isExporting}
-              onRotateAll={rotateAllDocuments}
               onClear={clearWorkspace}
             />
           </div>
@@ -551,11 +550,21 @@ export default function HomePage() {
           <MergeFileList
             sources={sources}
             disabled={isLoading || isExporting}
-            onRotate={rotateDocument}
             onMove={moveSource}
           />
 
           <div className="merge-page-galleries">
+            <div className="merge-page-galleries__toolbar">
+              <p>Vista previa y giros</p>
+              <button
+                type="button"
+                className="text-button"
+                onClick={rotateAllDocuments}
+                disabled={isLoading || isExporting}
+              >
+                ↻ Girar todos los PDF 90°
+              </button>
+            </div>
             {sources.map((source) => {
               const documentPages = pagesBySource.get(source.id)?.pages ?? [];
 
@@ -563,7 +572,19 @@ export default function HomePage() {
                 <section className="merge-page-gallery" key={source.id} aria-label={`Miniaturas de ${source.name}`}>
                   <header className="merge-page-gallery__header">
                     <h3 title={source.name}>{source.name}</h3>
-                    <span>{documentPages.length} páginas</span>
+                    <div className="merge-page-gallery__actions">
+                      <span>{documentPages.length} páginas · giro {source.rotation}°</span>
+                      <button
+                        type="button"
+                        className="text-button"
+                        onClick={() => rotateDocument(source.id)}
+                        disabled={isLoading || isExporting}
+                        aria-label={`Girar todas las páginas de ${source.name} 90 grados`}
+                        title={`Girar documento · ${source.rotation}°`}
+                      >
+                        ↻ Girar este PDF
+                      </button>
+                    </div>
                   </header>
                   <div className="pages-grid merge-pages-grid">
                     {documentPages.map((page) => (

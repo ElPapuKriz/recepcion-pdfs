@@ -1,6 +1,6 @@
 import type { MergeFileListProps } from "../types/merge-file-list";
 
-export default function MergeFileList({ sources, disabled, onRotate, onMove }: MergeFileListProps) {
+export default function MergeFileList({ sources, disabled, onMove }: MergeFileListProps) {
   return (
     <ol className="merge-file-list" aria-label="Orden de los PDF unidos">
       {sources.map((source, index) => (
@@ -11,16 +11,6 @@ export default function MergeFileList({ sources, disabled, onRotate, onMove }: M
             <p className="merge-file-pages">{source.pageCount} páginas · giro {source.rotation}°</p>
           </div>
           <div className="merge-file-actions">
-            <button
-              type="button"
-              className="text-button"
-              onClick={() => onRotate(source.id)}
-              disabled={disabled}
-              aria-label={`Girar ${source.name} 90 grados`}
-              title="Girar 90°"
-            >
-              ↻
-            </button>
             <button
               type="button"
               className="text-button"

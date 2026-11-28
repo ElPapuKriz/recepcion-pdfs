@@ -2,6 +2,6 @@ export type WorkspaceActionsProps = {
   disabled: boolean;
   allSelected?: boolean;
   onToggleAll?: () => void;
-  onRotateAll: () => void;
+  onRotateAll?: () => void;
   onClear: () => void;
 };
