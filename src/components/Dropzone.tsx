@@ -1,9 +1,5 @@
 import { useRef, useState, type DragEvent } from "react";
-
-type DropzoneProps = {
-  disabled: boolean;
-  onFiles: (files: File[]) => void;
-};
+import type { DropzoneProps } from "../types/dropzone";
 
 function getDroppedFiles(dataTransfer: DataTransfer): File[] {
   // During a normal drop, DataTransfer.files is the most reliable source.

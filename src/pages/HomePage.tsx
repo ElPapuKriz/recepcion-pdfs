@@ -1,10 +1,11 @@
-import { useMemo, useState } from "react";
-import { PDFDocument } from "pdf-lib";
+import { lazy, Suspense, useCallback, useMemo, useState } from "react";
 import Dropzone from "../components/Dropzone";
 import PdfPageCard from "../components/PdfPageCard";
-import PdfViewerModal from "../components/PdfViewerModal";
-import { buildPdfZip, createPagePlaceholder, openPdfPreview, renderPageThumbnail } from "../lib/pdf";
+import { createDocumentFolderName, createIndividualPdfName, getCurrentPeriodCode, getNextSequence, validateOsCode } from "../lib/folderNaming";
 import type { PdfPageItem, SourcePdf } from "../types/pdf";
+
+const THUMBNAIL_UPDATE_BATCH_SIZE = 8;
+const PdfViewerModal = lazy(() => import("../components/PdfViewerModal"));
 
 export default function HomePage() {
   const [sources, setSources] = useState<SourcePdf[]>([]);
@@ -15,11 +16,29 @@ export default function HomePage() {
   const [exportProgress, setExportProgress] = useState(0);
   const [notice, setNotice] = useState("");
   const [previewPageId, setPreviewPageId] = useState<string | null>(null);
+  const [editingOsSourceId, setEditingOsSourceId] = useState<string | null>(null);
+  const [osDraft, setOsDraft] = useState("");
 
-  const selectedCount = useMemo(
-    () => pages.filter((page) => page.selected).length,
-    [pages],
-  );
+  const { pagesBySource, selectedCount } = useMemo(() => {
+    const groupedPages = new Map<string, { pages: PdfPageItem[]; selectedCount: number }>();
+    let selectedCount = 0;
+
+    for (const page of pages) {
+      let group = groupedPages.get(page.sourceId);
+      if (!group) {
+        group = { pages: [], selectedCount: 0 };
+        groupedPages.set(page.sourceId, group);
+      }
+
+      group.pages.push(page);
+      if (page.selected) {
+        group.selectedCount += 1;
+        selectedCount += 1;
+      }
+    }
+
+    return { pagesBySource: groupedPages, selectedCount };
+  }, [pages]);
   const allSelected = pages.length > 0 && selectedCount === pages.length;
   const previewPage = pages.find((page) => page.id === previewPageId) ?? null;
   const previewSource = previewPage
@@ -46,8 +65,15 @@ export default function HomePage() {
 
     const errors: string[] = [];
     let processedFiles = 0;
+    const periodCode = getCurrentPeriodCode();
+    let nextSequence = getNextSequence(periodCode, pages);
 
     try {
+      const [{ countPdfPages }, { createPagePlaceholder, openPdfPreview, renderPageThumbnail }] = await Promise.all([
+        import("../lib/pdfDocument"),
+        import("../lib/pdfPreview"),
+      ]);
+
       for (const [fileIndex, file] of pdfFiles.entries()) {
         let previewDocument: Awaited<ReturnType<typeof openPdfPreview>> | null = null;
         let source: SourcePdf | null = null;
@@ -57,8 +83,7 @@ export default function HomePage() {
           const bytes = new Uint8Array(await file.arrayBuffer());
 
           // Count pages with pdf-lib. Preview rendering is optional and must not block the upload.
-          const sourceDocument = await PDFDocument.load(bytes);
-          const pageCount = sourceDocument.getPageCount();
+          const pageCount = await countPdfPages(bytes);
           if (pageCount === 0) {
             errors.push(`${file.name}: el documento no contiene páginas.`);
             continue;
@@ -70,6 +95,7 @@ export default function HomePage() {
             bytes,
             pageCount,
             rotation: 0,
+            osCode: "",
           };
 
           const initialPages: PdfPageItem[] = Array.from({ length: pageCount }, (_, index) => ({
@@ -80,6 +106,8 @@ export default function HomePage() {
             selected: true,
             rotation: 0,
             thumbnailUrl: createPagePlaceholder(index + 1),
+            periodCode,
+            sequenceNumber: String(nextSequence++),
           }));
 
           // Show the document and all of its pages before opening the thumbnail renderer.
@@ -98,6 +126,19 @@ export default function HomePage() {
           }
 
           if (previewDocument) {
+            const pendingThumbnails = new Map<string, string>();
+
+            function flushThumbnailUpdates() {
+              if (pendingThumbnails.size === 0) return;
+
+              const thumbnails = new Map(pendingThumbnails);
+              pendingThumbnails.clear();
+              setPages((current) => current.map((item) => {
+                const thumbnailUrl = thumbnails.get(item.id);
+                return thumbnailUrl ? { ...item, thumbnailUrl } : item;
+              }));
+            }
+
             for (const page of initialPages) {
               setLoadingMessage(
                 `PDF ${fileIndex + 1}/${pdfFiles.length} · ${file.name} · Página ${page.pageNumber}/${pageCount}`,
@@ -105,10 +146,10 @@ export default function HomePage() {
 
               try {
                 const thumbnailUrl = await renderPageThumbnail(previewDocument, page.pageNumber);
-                setPages((current) => current.map((item) => item.id === page.id
-                  ? { ...item, thumbnailUrl }
-                  : item,
-                ));
+                pendingThumbnails.set(page.id, thumbnailUrl);
+                if (pendingThumbnails.size >= THUMBNAIL_UPDATE_BATCH_SIZE) {
+                  flushThumbnailUpdates();
+                }
               } catch (pageError) {
                 const reason = pageError instanceof Error
                   ? pageError.message
@@ -116,6 +157,8 @@ export default function HomePage() {
                 errors.push(`${file.name}, página ${page.pageNumber}: ${reason}`);
               }
             }
+
+            flushThumbnailUpdates();
           }
         } catch (error) {
           const reason = error instanceof Error
@@ -158,23 +201,27 @@ export default function HomePage() {
     }
   }
 
-  function togglePage(pageId: string) {
+  const togglePage = useCallback((pageId: string) => {
     setPages((current) => current.map((page) =>
       page.id === pageId ? { ...page, selected: !page.selected } : page,
     ));
-  }
+  }, []);
 
   function toggleAllPages() {
     const shouldSelect = !allSelected;
     setPages((current) => current.map((page) => ({ ...page, selected: shouldSelect })));
   }
 
-  function rotatePage(pageId: string) {
+  const rotatePage = useCallback((pageId: string) => {
     setPages((current) => current.map((page) => page.id === pageId
       ? { ...page, rotation: (page.rotation + 90) % 360 }
       : page,
     ));
-  }
+  }, []);
+
+  const openPreview = useCallback((pageId: string) => {
+    setPreviewPageId(pageId);
+  }, []);
 
   function rotateDocument(sourceId: string) {
     setSources((current) => current.map((source) => source.id === sourceId
@@ -190,6 +237,24 @@ export default function HomePage() {
     })));
   }
 
+  function startEditingOs(source: SourcePdf) {
+    setEditingOsSourceId(source.id);
+    setOsDraft(source.osCode);
+  }
+
+  function saveOsCode(source: SourcePdf) {
+    const updatedSource = { ...source, osCode: osDraft.trim().toUpperCase() };
+    const error = validateOsCode(updatedSource);
+    if (error) {
+      setNotice(error);
+      return;
+    }
+
+    setSources((current) => current.map((item) => item.id === source.id ? updatedSource : item));
+    setEditingOsSourceId(null);
+    setOsDraft("");
+  }
+
   async function downloadZip() {
     if (selectedCount === 0 || isExporting) return;
 
@@ -198,6 +263,7 @@ export default function HomePage() {
     setNotice("");
 
     try {
+      const { buildPdfZip } = await import("../lib/pdfExport");
       const zipBlob = await buildPdfZip(sources, pages, setExportProgress);
       const downloadUrl = URL.createObjectURL(zipBlob);
       const anchor = window.document.createElement("a");
@@ -220,6 +286,8 @@ export default function HomePage() {
     setPages([]);
     setSources([]);
     setPreviewPageId(null);
+    setEditingOsSourceId(null);
+    setOsDraft("");
     setNotice("");
   }
 
@@ -251,7 +319,7 @@ export default function HomePage() {
         <section className="workspace" aria-label="Páginas cargadas">
           <div className="workspace-summary">
             <p>
-              {sources.length} PDF · {pages.length} páginas · {selectedCount} seleccionadas
+              {sources.length} PDF cargados · {pages.length} PDF individuales · {selectedCount} seleccionados
             </p>
             <div className="workspace-actions">
               <button type="button" className="text-button" onClick={toggleAllPages} disabled={isLoading || isExporting}>
@@ -260,7 +328,13 @@ export default function HomePage() {
               <button type="button" className="text-button" onClick={rotateAllDocuments} disabled={isLoading || isExporting}>
                 ↻ Girar todos 90°
               </button>
-              <button type="button" className="text-button text-button--muted" onClick={clearWorkspace} disabled={isLoading || isExporting}>
+              <button
+                type="button"
+                className="text-button text-button--muted"
+                onClick={clearWorkspace}
+                disabled={isLoading || isExporting}
+                title="Limpia este lote; el siguiente comenzará la secuencia IE desde 1."
+              >
                 Limpiar
               </button>
             </div>
@@ -268,24 +342,62 @@ export default function HomePage() {
 
           <div className="document-list">
             {sources.map((source) => {
-              const documentPages = pages.filter((page) => page.sourceId === source.id);
-              const documentSelectedCount = documentPages.filter((page) => page.selected).length;
+              const sourcePageGroup = pagesBySource.get(source.id);
+              const documentPages = sourcePageGroup?.pages ?? [];
+              const osYear = documentPages[0]?.periodCode.slice(0, 2) ?? getCurrentPeriodCode().slice(0, 2);
 
               return (
                 <section className="document-group" key={source.id} aria-label={`Páginas de ${source.name}`}>
                   <header className="document-group__header">
                     <h2 title={source.name}>{source.name}</h2>
-                    <p>{documentPages.length} páginas · {documentSelectedCount} seleccionadas</p>
-                    <button
-                      type="button"
-                      className="text-button"
-                      onClick={() => rotateDocument(source.id)}
-                      disabled={isLoading || isExporting}
-                    >
-                      <span aria-hidden="true">↻</span>
-                      {`Girar todas 90° · ${source.rotation}°`}
-                    </button>
+                    <p>{documentPages.length} páginas · cada una se exporta por separado</p>
+                    <div className="document-group__actions">
+                      <button
+                        type="button"
+                        className="text-button"
+                        onClick={() => rotateDocument(source.id)}
+                        disabled={isLoading || isExporting}
+                      >
+                        <span aria-hidden="true">↻</span>
+                        {`Girar todas 90° · ${source.rotation}°`}
+                      </button>
+                      <button
+                        type="button"
+                        className="text-button"
+                        onClick={() => startEditingOs(source)}
+                        disabled={isLoading || isExporting}
+                      >
+                        {source.osCode ? "Editar OS" : "Agregar OS"}
+                      </button>
+                    </div>
+                    <p className="document-group__hint">OS-{osYear}-{source.osCode}</p>
                   </header>
+
+                  {editingOsSourceId === source.id && (
+                    <div className="os-editor">
+                      <label className="folder-metadata__field">
+                        <span>Código OS (opcional; se aplica a todas las páginas)</span>
+                        <input
+                          type="text"
+                          value={osDraft}
+                          maxLength={32}
+                          placeholder="Ej. 11011D"
+                          onChange={(event) => setOsDraft(event.currentTarget.value.toUpperCase())}
+                          aria-label={`Código OS para todas las páginas de ${source.name}`}
+                        />
+                      </label>
+                      <div className="os-editor__actions">
+                        <button type="button" className="text-button" onClick={() => saveOsCode(source)}>Guardar OS</button>
+                        <button
+                          type="button"
+                          className="text-button text-button--muted"
+                          onClick={() => { setEditingOsSourceId(null); setOsDraft(""); }}
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   <div className="pages-grid">
                     {documentPages.map((page) => (
@@ -293,10 +405,12 @@ export default function HomePage() {
                         key={page.id}
                         page={page}
                         rotation={(source.rotation + page.rotation) % 360}
+                        folderName={createDocumentFolderName(page, source)}
+                        outputFileName={createIndividualPdfName(page)}
                         isDisabled={isLoading || isExporting}
-                        onPreview={() => setPreviewPageId(page.id)}
-                        onToggle={() => togglePage(page.id)}
-                        onRotate={() => rotatePage(page.id)}
+                        onPreview={openPreview}
+                        onToggle={togglePage}
+                        onRotate={rotatePage}
                       />
                     ))}
                   </div>
@@ -323,12 +437,22 @@ export default function HomePage() {
       <footer className="app-footer">Programa creado por Christopher para poder agilizar los tiempos de recepcion 😜😜 </footer>
 
       {previewPage && previewSource && (
-        <PdfViewerModal
-          page={previewPage}
-          fileBytes={previewSource.bytes}
-          documentRotation={previewSource.rotation}
-          onClose={() => setPreviewPageId(null)}
-        />
+        <Suspense fallback={
+          <div className="viewer-backdrop">
+            <section className="viewer-modal" role="dialog" aria-modal="true" aria-label="Cargando vista previa">
+              <div className="viewer-content">
+                <p className="viewer-message" role="status">Preparando vista previa…</p>
+              </div>
+            </section>
+          </div>
+        }>
+          <PdfViewerModal
+            page={previewPage}
+            fileBytes={previewSource.bytes}
+            documentRotation={previewSource.rotation}
+            onClose={() => setPreviewPageId(null)}
+          />
+        </Suspense>
       )}
     </main>
   );

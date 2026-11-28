@@ -18,13 +18,17 @@ Abre la dirección local que muestre Vite.
 
 ## Uso
 
+### Carpetas de salida
+
+Cada página seleccionada se convierte en un PDF independiente dentro de su propia carpeta. El número IE se genera automáticamente y se reinicia por mes. El código OS se configura de forma opcional con un botón independiente para cada PDF cargado; ese mismo OS se aplica a todas sus páginas. Si se deja vacío, la carpeta conserva el formato `IE-YYMM-N OS-YY-`. El archivo dentro de cada carpeta se llama `CC_IE-YY-N.pdf` y reutiliza el mismo correlativo IE.
+
 1. Arrastra varios PDF juntos al recuadro superior o selecciónalos con el botón.
 2. ElKrizKut cuenta las páginas y las muestra progresivamente, agrupadas por documento.
 3. Las páginas aparecen primero con una tarjeta de respaldo; después se generan las miniaturas. Si PDF.js falla o tarda más de 15 segundos en abrir el archivo, la carga principal continúa y la vista ampliada usa el visor PDF integrado del navegador.
 4. Pulsa la miniatura para abrir la vista ampliada de esa página.
 5. Usa el círculo verde/rojo para incluir o excluir la página del ZIP.
 6. Usa **Girar todas 90°** en el grupo de un documento, **Girar todos 90°** para rotar todos los documentos cargados, o **Girar** para modificar una sola página.
-7. Pulsa **Descargar ZIP** para obtener un PDF independiente por cada página seleccionada.
+7. Pulsa **Descargar ZIP** para obtener una carpeta y un PDF individual por cada página seleccionada.
 
 La carga múltiple funciona tanto desde el selector de archivos como mediante arrastrar y soltar. Las páginas aparecen conforme se procesan; si falla una miniatura, se conserva la página y se intenta mostrar con el visor PDF del navegador. Si un archivo no se puede leer, los demás se siguen procesando.
 

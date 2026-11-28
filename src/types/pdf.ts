@@ -4,6 +4,7 @@ export type SourcePdf = {
   bytes: Uint8Array;
   pageCount: number;
   rotation: number;
+  osCode: string;
 };
 
 export type PdfPageItem = {
@@ -14,4 +15,6 @@ export type PdfPageItem = {
   selected: boolean;
   rotation: number;
   thumbnailUrl: string;
+  periodCode: string;
+  sequenceNumber: string;
 };
