@@ -1,13 +1,10 @@
 import { useEffect, useState } from "react";
-import { openPdfPreview, renderPageThumbnail } from "../lib/pdf";
-import type { PdfPageItem } from "../types/pdf";
+import { openPdfPreview, renderPageThumbnail } from "../lib/pdfPreview";
+import type { PdfViewerModalProps } from "../types/pdf-viewer-modal";
 
-type PdfViewerModalProps = {
-  page: PdfPageItem;
-  fileBytes: Uint8Array;
-  documentRotation: number;
-  onClose: () => void;
-};
+const MIN_ZOOM = 0.5;
+const MAX_ZOOM = 3;
+const ZOOM_STEP = 0.25;
 
 export default function PdfViewerModal({
   page,
@@ -18,6 +15,11 @@ export default function PdfViewerModal({
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [fallbackUrl, setFallbackUrl] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [zoom, setZoom] = useState(1);
+
+  useEffect(() => {
+    setZoom(1);
+  }, [page.id]);
 
   useEffect(() => {
     function handleEscape(event: KeyboardEvent) {
@@ -92,6 +94,38 @@ export default function PdfViewerModal({
         tabIndex={-1}
       >
         <header className="viewer-header">
+          <div className="viewer-zoom-controls" aria-label="Controles de zoom">
+            <button
+              type="button"
+              className="viewer-zoom-button"
+              onClick={() => setZoom((current) => Math.max(MIN_ZOOM, current - ZOOM_STEP))}
+              disabled={zoom <= MIN_ZOOM}
+              aria-label="Alejar vista"
+              title="Alejar"
+            >
+              −
+            </button>
+            <button
+              type="button"
+              className="viewer-zoom-level"
+              onClick={() => setZoom(1)}
+              disabled={zoom === 1}
+              aria-label={`Restablecer zoom: ${Math.round(zoom * 100)} por ciento`}
+              title="Restablecer zoom"
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              className="viewer-zoom-button"
+              onClick={() => setZoom((current) => Math.min(MAX_ZOOM, current + ZOOM_STEP))}
+              disabled={zoom >= MAX_ZOOM}
+              aria-label="Ampliar vista"
+              title="Ampliar"
+            >
+              +
+            </button>
+          </div>
           <div className="viewer-heading">
             <p className="viewer-title">{page.sourceName}</p>
             <p className="viewer-subtitle">Página {page.pageNumber}</p>
@@ -103,7 +137,13 @@ export default function PdfViewerModal({
 
         <div className="viewer-content">
           {previewUrl ? (
-            <img className="viewer-image" src={previewUrl} alt={`Vista ampliada de la página ${page.pageNumber}`} />
+            <div className="viewer-image-stage" style={{ width: `${zoom * 100}%` }}>
+              <img
+                className={`viewer-image ${zoom > 1 ? "viewer-image--zoomed" : ""}`}
+                src={previewUrl}
+                alt={`Vista ampliada de la página ${page.pageNumber}`}
+              />
+            </div>
           ) : fallbackUrl ? (
             <div className="viewer-fallback">
               <p className="viewer-message">
@@ -113,6 +153,13 @@ export default function PdfViewerModal({
                 className="viewer-fallback-frame"
                 src={fallbackUrl}
                 title={`PDF ${page.sourceName}, página ${page.pageNumber}`}
+                style={{
+                  width: `${100 / zoom}%`,
+                  height: `${100 / zoom}%`,
+                  flex: "none",
+                  transform: `scale(${zoom})`,
+                  transformOrigin: "top left",
+                }}
               />
             </div>
           ) : (

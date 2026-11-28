@@ -1,16 +1,10 @@
-import type { PdfPageItem } from "../types/pdf";
+import { memo } from "react";
+import type { PdfPageCardProps } from "../types/pdf-page-card";
 
-type PdfPageCardProps = {
-  page: PdfPageItem;
-  isDisabled: boolean;
-  rotation: number;
-  onPreview: () => void;
-  onToggle: () => void;
-  onRotate: () => void;
-};
-
-export default function PdfPageCard({
+const PdfPageCard = memo(function PdfPageCard({
   page,
+  folderName,
+  outputFileName,
   isDisabled,
   rotation,
   onPreview,
@@ -23,7 +17,7 @@ export default function PdfPageCard({
         <button
           type="button"
           className="page-card__preview-button"
-          onClick={onPreview}
+          onClick={() => onPreview(page.id)}
           aria-label={`Abrir vista previa de ${page.sourceName}, página ${page.pageNumber}`}
         >
           <span
@@ -38,7 +32,7 @@ export default function PdfPageCard({
         <button
           type="button"
           className={`selection-indicator ${page.selected ? "selection-indicator--on" : "selection-indicator--off"}`}
-          onClick={onToggle}
+          onClick={() => onToggle(page.id)}
           aria-pressed={page.selected}
           aria-label={`${page.selected ? "Excluir" : "Incluir"} página ${page.pageNumber}`}
           title={page.selected ? "Excluir del ZIP" : "Incluir en el ZIP"}
@@ -50,6 +44,8 @@ export default function PdfPageCard({
       <div className="page-card__details">
         <p className="page-card__source" title={page.sourceName}>{page.sourceName}</p>
         <p className="page-card__number">Página {page.pageNumber}</p>
+        <p className="page-card__folder" title={folderName}>{folderName}</p>
+        <p className="page-card__folder-file" title={outputFileName}>{outputFileName}</p>
       </div>
 
       <div className="page-card__footer">
@@ -59,7 +55,7 @@ export default function PdfPageCard({
         <button
           type="button"
           className="rotate-button"
-          onClick={onRotate}
+          onClick={() => onRotate(page.id)}
           disabled={isDisabled}
           aria-label={`Girar página ${page.pageNumber} 90 grados`}
           title="Girar 90°"
@@ -70,4 +66,6 @@ export default function PdfPageCard({
       </div>
     </article>
   );
-}
+});
+
+export default PdfPageCard;
