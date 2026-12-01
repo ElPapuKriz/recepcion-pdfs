@@ -1,6 +1,7 @@
 import type { PdfPageItem, SourcePdf } from "../types/pdf";
 
 export function getCurrentPeriodCode(date = new Date()): string {
+  // El período usa los dos últimos dígitos del año y el mes con dos dígitos.
   const year = String(date.getFullYear()).slice(-2);
   const month = String(date.getMonth() + 1).padStart(2, "0");
   return `${year}${month}`;
@@ -29,15 +30,14 @@ export function createOutputFolderName(periodCode: string, sequenceNumber: strin
 }
 
 export function createOutputPdfName(periodCode: string, sequenceNumber: string): string {
-  const year = periodCode.slice(0, 2);
   const sequence = String(Number(sequenceNumber));
-  return `CC_IE-${year}-${sequence}.pdf`;
+  return `CC_IE-${periodCode}-${sequence}.pdf`;
 }
 
 export function validateOsCodeValue(osCode: string): string | null {
   const normalizedCode = osCode.trim();
-  return normalizedCode && !/^[A-Z0-9]+(?:-[A-Z0-9]+)*$/i.test(normalizedCode)
-    ? "El código OS debe contener solo letras, números o guiones."
+  return normalizedCode && !/^[A-Z0-9()]+(?:-[A-Z0-9()]+)*$/i.test(normalizedCode)
+    ? "El código OS debe contener solo letras, números, paréntesis o guiones."
     : null;
 }
 

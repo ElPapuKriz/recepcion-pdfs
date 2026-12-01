@@ -1,56 +1,55 @@
 import { PDFDocument } from "pdf-lib";
-import { createOutputFolderName, createOutputPdfName, validateOsCodeValue } from "./folderNaming";
 import { applyPdfRotation } from "./pdfRotation";
-import { createZipArchive, generateZipBlob } from "./zipArchive";
+import { getErrorMessage } from "./errorMessage";
+import { settlePromise } from "./settlePromise";
 import type { PdfPageItem, SourcePdf } from "../types/pdf";
 
-export async function buildMergedPdfZip(
+export async function buildMergedPdf(
   sources: SourcePdf[],
   pages: PdfPageItem[],
-  osCode: string,
-  periodCode: string,
   onProgress: (percent: number) => void,
 ): Promise<Blob> {
   if (sources.length === 0) {
     throw new Error("Agrega al menos un PDF para unir.");
   }
 
-  const osError = validateOsCodeValue(osCode);
-  if (osError) throw new Error(osError);
-
   const mergedDocument = await PDFDocument.create();
   const pageRotationsBySource = new Map<string, Map<number, number>>();
+  // Guarda los giros por PDF y página para aplicarlos durante la copia.
   for (const page of pages) {
     const sourceRotations = pageRotationsBySource.get(page.sourceId) ?? new Map<number, number>();
     sourceRotations.set(page.pageNumber, page.rotation);
     pageRotationsBySource.set(page.sourceId, sourceRotations);
   }
 
+  // Recorre la lista visible para conservar el orden elegido por la persona.
   for (const [index, source] of sources.entries()) {
-    try {
-      const originalDocument = await PDFDocument.load(source.bytes);
-      const copiedPages = await mergedDocument.copyPages(originalDocument, originalDocument.getPageIndices());
-
-      for (const [pageIndex, page] of copiedPages.entries()) {
-        const pageRotation = pageRotationsBySource.get(source.id)?.get(pageIndex + 1) ?? 0;
-        applyPdfRotation(page, source.rotation, pageRotation);
-        mergedDocument.addPage(page);
-      }
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : "El documento no se pudo leer.";
+    const result = await settlePromise(appendSourcePages(mergedDocument, source, pageRotationsBySource));
+    if (!result.ok) {
+      const reason = getErrorMessage(result.error, "El documento no se pudo leer.");
       throw new Error(`No se pudo unir "${source.name}": ${reason}`);
     }
 
-    onProgress(Math.round(((index + 1) / sources.length) * 75));
+    onProgress(Math.round(((index + 1) / sources.length) * 85));
   }
 
   const outputBytes = await mergedDocument.save();
-  const zip = await createZipArchive();
-  const sequenceNumber = "1";
-  const folderName = createOutputFolderName(periodCode, sequenceNumber, osCode);
-  const fileName = createOutputPdfName(periodCode, sequenceNumber);
+  onProgress(100);
+  return new Blob([outputBytes.slice().buffer as ArrayBuffer], { type: "application/pdf" });
+}
 
-  zip.file(`${folderName}/${fileName}`, outputBytes);
+async function appendSourcePages(
+  mergedDocument: PDFDocument,
+  source: SourcePdf,
+  pageRotationsBySource: Map<string, Map<number, number>>,
+): Promise<void> {
+  const originalDocument = await PDFDocument.load(source.bytes);
+  const copiedPages = await mergedDocument.copyPages(originalDocument, originalDocument.getPageIndices());
 
-  return generateZipBlob(zip, 75, onProgress);
+  // La interfaz cuenta páginas desde 1, pero los índices de las listas empiezan en 0.
+  for (const [pageIndex, page] of copiedPages.entries()) {
+    const pageRotation = pageRotationsBySource.get(source.id)?.get(pageIndex + 1) ?? 0;
+    applyPdfRotation(page, source.rotation, pageRotation);
+    mergedDocument.addPage(page);
+  }
 }

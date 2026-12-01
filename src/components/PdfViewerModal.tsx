@@ -1,10 +1,35 @@
 import { useEffect, useState } from "react";
-import { openPdfPreview, renderPageThumbnail } from "../lib/pdfPreview";
+import type { PDFDocumentProxy } from "pdfjs-dist";
+import { closePdfPreview, openPdfPreview, renderPageThumbnail } from "../lib/pdfPreview";
+import { getErrorMessage } from "../lib/errorMessage";
+import { settlePromise } from "../lib/settlePromise";
 import type { PdfViewerModalProps } from "../types/pdf-viewer-modal";
 
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 3;
 const ZOOM_STEP = 0.25;
+
+type PreviewImageResult = { imageUrl: string } | { error: unknown };
+
+async function createPreviewImage(
+  fileBytes: Uint8Array,
+  pageNumber: number,
+  rotation: number,
+): Promise<PreviewImageResult> {
+  // Abre PDF.js, dibuja la página solicitada y cierra el documento para liberar el worker.
+  const openResult = await settlePromise(openPdfPreview(fileBytes));
+  if (!openResult.ok) return { error: openResult.error };
+
+  const previewDocument: PDFDocumentProxy = openResult.value;
+  const imageResult = await settlePromise(
+    renderPageThumbnail(previewDocument, pageNumber, rotation, 1.65),
+  );
+  const closeResult = await settlePromise(closePdfPreview(previewDocument));
+
+  // Cierra el documento aunque falle el dibujo, porque mantiene activo un worker de PDF.js.
+  if (!closeResult.ok) console.warn("No se pudo cerrar la vista previa:", closeResult.error);
+  return imageResult.ok ? { imageUrl: imageResult.value } : { error: imageResult.error };
+}
 
 export default function PdfViewerModal({
   page,
@@ -40,32 +65,19 @@ export default function PdfViewerModal({
     setError("");
 
     async function loadPreview() {
-      let pdfDocument: Awaited<ReturnType<typeof openPdfPreview>> | null = null;
+      const result = await createPreviewImage(
+        fileBytes,
+        page.pageNumber,
+        (documentRotation + page.rotation) % 360,
+      );
 
-      try {
-        pdfDocument = await openPdfPreview(fileBytes);
-        const imageUrl = await renderPageThumbnail(
-          pdfDocument,
-          page.pageNumber,
-          (documentRotation + page.rotation) % 360,
-          1.65,
-        );
-
-        if (!cancelled) setPreviewUrl(imageUrl);
-      } catch (previewError) {
-        const message = previewError instanceof Error
-          ? previewError.message
-          : "No se pudo mostrar esta página con PDF.js.";
-        if (!cancelled) setError(message);
-      } finally {
-        if (pdfDocument) {
-          try {
-            await pdfDocument.loadingTask.destroy();
-          } catch (cleanupError) {
-            console.warn("No se pudo cerrar la vista previa:", cleanupError);
-          }
-        }
+      if (cancelled) return;
+      if ("imageUrl" in result) {
+        setPreviewUrl(result.imageUrl);
+        return;
       }
+
+      setError(getErrorMessage(result.error, "No se pudo mostrar esta página con PDF.js."));
     }
 
     void loadPreview();

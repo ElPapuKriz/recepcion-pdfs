@@ -2,6 +2,7 @@ import { PDFDocument } from "pdf-lib";
 import { createDocumentFolderName, createIndividualPdfName, validateOsCode } from "./folderNaming";
 import { applyPdfRotation } from "./pdfRotation";
 import { createZipArchive, generateZipBlob } from "./zipArchive";
+import { settlePromise } from "./settlePromise";
 import type { PdfPageItem, SourcePdf } from "../types/pdf";
 
 export async function buildPdfZip(
@@ -14,13 +15,14 @@ export async function buildPdfZip(
     throw new Error("Selecciona al menos una página para crear el ZIP.");
   }
 
-  const sourceById = new Map(sources.map((source) => [source.id, source]));
-  const loadedDocuments = new Map<string, PDFDocument>();
-  const folderByPage = new Map<string, string>();
-  const usedFolders = new Set<string>();
-  const usedIeNumbers = new Map<string, Set<string>>();
-  const validatedSources = new Set<string>();
+  const sourceById = new Map(sources.map((source) => [source.id, source])); // Busca el PDF original por id.
+  const loadedDocuments = new Map<string, PDFDocument>(); // Evita decodificar el mismo PDF más de una vez.
+  const folderByPage = new Map<string, string>(); // Conserva la carpeta ya validada para cada página.
+  const usedFolders = new Set<string>(); // Impide que dos páginas creen una carpeta con el mismo nombre.
+  const usedIeNumbers = new Map<string, Set<string>>(); // Detecta correlativos repetidos dentro de un período.
+  const validatedSources = new Set<string>(); // Valida el código OS una sola vez por PDF.
 
+  // Valida nombres y secuencias antes de escribir archivos dentro del ZIP.
   for (const page of selectedPages) {
     const source = sourceById.get(page.sourceId);
     if (!source) {
@@ -54,9 +56,10 @@ export async function buildPdfZip(
     folderByPage.set(page.id, folderName);
   }
 
-  const zip = await createZipArchive();
+  // Reutiliza cada PDF ya leído y convierte cada página seleccionada en un PDF individual.
+  const exportResult = await settlePromise((async () => {
+    const zip = await createZipArchive();
 
-  try {
     for (const [index, page] of selectedPages.entries()) {
       const source = sourceById.get(page.sourceId)!;
 
@@ -81,7 +84,10 @@ export async function buildPdfZip(
     }
 
     return generateZipBlob(zip, 85, onProgress);
-  } finally {
-    loadedDocuments.clear();
-  }
+  })());
+
+  // La caché evita releer el mismo origen; elimina sus referencias al terminar la exportación.
+  loadedDocuments.clear();
+  if (!exportResult.ok) throw exportResult.error;
+  return exportResult.value;
 }

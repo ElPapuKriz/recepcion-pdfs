@@ -1,22 +1,21 @@
 import { useRef, useState, type DragEvent } from "react";
+import { settlePromise } from "../lib/settlePromise";
 import type { DropzoneProps } from "../types/dropzone";
 
-function getDroppedFiles(dataTransfer: DataTransfer): File[] {
-  // During a normal drop, DataTransfer.files is the most reliable source.
+async function readDroppedItem(item: DataTransferItem): Promise<File | null> {
+  return item.kind === "file" ? item.getAsFile() : null;
+}
+
+async function getDroppedFiles(dataTransfer: DataTransfer): Promise<File[]> {
+  // En una suelta normal, DataTransfer.files es la fuente más fiable.
   const files = Array.from(dataTransfer.files ?? []);
   if (files.length > 0) return files;
 
-  // Some browsers expose files through items before exposing the FileList.
-  return Array.from(dataTransfer.items ?? []).flatMap((item) => {
-    if (item.kind !== "file") return [];
-
-    try {
-      const file = item.getAsFile();
-      return file ? [file] : [];
-    } catch {
-      return [];
-    }
-  });
+  // Algunos navegadores exponen los archivos por items antes de llenar el FileList.
+  const items = Array.from(dataTransfer.items ?? []);
+  // Si un item falla, conserva los demás archivos válidos de la misma suelta.
+  const results = await Promise.all(items.map((item) => settlePromise(readDroppedItem(item))));
+  return results.flatMap((result) => result.ok && result.value ? [result.value] : []);
 }
 
 export default function Dropzone({ disabled, mode, onFiles }: DropzoneProps) {
@@ -29,14 +28,14 @@ export default function Dropzone({ disabled, mode, onFiles }: DropzoneProps) {
     event.dataTransfer.dropEffect = disabled ? "none" : "copy";
   }
 
-  function handleDrop(event: DragEvent<HTMLDivElement>) {
+  async function handleDrop(event: DragEvent<HTMLDivElement>) {
     event.preventDefault();
     event.stopPropagation();
     setIsDragging(false);
 
     if (disabled) return;
 
-    const files = getDroppedFiles(event.dataTransfer);
+    const files = await getDroppedFiles(event.dataTransfer);
     onFiles(files);
   }
 
